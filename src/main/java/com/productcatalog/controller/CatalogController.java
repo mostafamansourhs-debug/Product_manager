@@ -213,16 +213,18 @@ public class CatalogController {
                 + " -fx-border-width: 0 0 2 0;"
                 + " -fx-padding: 0 2;");
 
-        StackPane tabHeader = new StackPane(nameLabel);
-        tabHeader.setAlignment(Pos.CENTER_LEFT);
-        tab.setGraphic(tabHeader);
+        // Use the Label directly as the tab graphic (not wrapped in a StackPane).
+        // JavaFX's overflow dropdown clones tab graphics, but it can only clone
+        // ImageView/Label nodes — a StackPane clone returns null, leaving the
+        // "choose a tab" dropdown items blank/invisible. A Label is cloneable.
+        tab.setGraphic(nameLabel);
 
         // Double-click label → enter rename mode
         nameLabel.setOnMouseClicked(e -> {
             if (e.getClickCount() == 2) {
                 nameField.setText(nameLabel.getText());
                 nameField.setPrefWidth(Math.max(80, nameLabel.getWidth() + 20));
-                tabHeader.getChildren().setAll(nameField);
+                tab.setGraphic(nameField);
                 nameField.requestFocus();
                 nameField.selectAll();
                 e.consume();
@@ -265,18 +267,18 @@ public class CatalogController {
                 }
             }
             nameLabel.setText(newName);
-            tabHeader.getChildren().setAll(nameLabel);
+            tab.setGraphic(nameLabel);
         };
 
 
         nameField.setOnAction(e -> commitRename.run());
         nameField.focusedProperty().addListener((obs, was, isFocused) -> {
-            if (!isFocused && tabHeader.getChildren().contains(nameField))
+            if (!isFocused && tab.getGraphic() == nameField)
                 commitRename.run();
         });
         nameField.setOnKeyPressed(e -> {
             if (e.getCode() == javafx.scene.input.KeyCode.ESCAPE) {
-                tabHeader.getChildren().setAll(nameLabel); // revert
+                tab.setGraphic(nameLabel); // revert
             }
         });
 

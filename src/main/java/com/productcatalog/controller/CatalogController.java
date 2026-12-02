@@ -178,6 +178,7 @@ public class CatalogController {
      * Call on the JavaFX thread.
      */
     private void openOrFocusFileTab(String filename) {
+        filename = stripExcelExtension(filename);
         // 1. Fast lookup — tab was opened with this exact name (or already renamed to it)
         if (openFileTabs.containsKey(filename)) {
             tabPane.getSelectionModel().select(openFileTabs.get(filename));
@@ -247,8 +248,8 @@ public class CatalogController {
                     for (Product p : allProducts) {
                         String sf = p.getSourceFile();
                         if (sf == null) continue;
-                        String base = sf.contains(" [") ? sf.substring(0, sf.indexOf(" [")) : sf;
-                        if (base.equalsIgnoreCase(finalOldKey)) {
+                        String base = sourceTab(p);
+                        if (base != null && base.equalsIgnoreCase(finalOldKey)) {
                             String suffix = sf.contains(" [") ? sf.substring(sf.indexOf(" [")) : "";
                             p.setSourceFile(finalNewName + suffix);
                         }
@@ -1754,10 +1755,21 @@ public class CatalogController {
                         + "Turn off \"Images only\" to export all products.");
     }
 
+    /** Removes a trailing .xlsx/.xls extension so tabs display the plain file name. */
+    private static String stripExcelExtension(String name) {
+        if (name == null) return null;
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+            return name.substring(0, name.lastIndexOf('.'));
+        }
+        return name;
+    }
+
     private static String sourceTab(Product product) {
         String sf = product.getSourceFile();
         if (sf == null) return null;
-        return sf.contains(" [") ? sf.substring(0, sf.indexOf(" [")) : sf;
+        String base = sf.contains(" [") ? sf.substring(0, sf.indexOf(" [")) : sf;
+        return stripExcelExtension(base);
     }
 
     private static boolean belongsToTab(Product product, String tabName) {
@@ -1989,7 +2001,7 @@ public class CatalogController {
             CheckBox cb = new CheckBox(tabName + "  (" + count
                     + (imagesOnly ? " with images)" : " products)"));
             cb.setUserData(tabName);
-            cb.setSelected(true);
+            cb.setSelected(false);
             checkBoxes.add(cb);
             checkBoxContainer.getChildren().add(cb);
         }
@@ -2150,11 +2162,8 @@ public class CatalogController {
         filteredProducts.setPredicate(p -> {
             // Tab (source-file) filter
             if (sourceFile != null) {
-                String sf = p.getSourceFile();
-                if (sf == null)
-                    return false;
-                String base = sf.contains(" [") ? sf.substring(0, sf.indexOf(" [")) : sf;
-                if (!base.equalsIgnoreCase(sourceFile))
+                String base = sourceTab(p);
+                if (base == null || !base.equalsIgnoreCase(sourceFile))
                     return false;
             }
 
@@ -2259,10 +2268,8 @@ public class CatalogController {
         for (Map.Entry<String, Tab> entry : openFileTabs.entrySet()) {
             String filename = entry.getKey();
             boolean hasProducts = allProducts.stream().anyMatch(p -> {
-                String sf = p.getSourceFile();
-                if (sf == null) return false;
-                String base = sf.contains(" [") ? sf.substring(0, sf.indexOf(" [")) : sf;
-                return base.equalsIgnoreCase(filename);
+                String base = sourceTab(p);
+                return base != null && base.equalsIgnoreCase(filename);
             });
             if (!hasProducts) {
                 toClose.add(filename);

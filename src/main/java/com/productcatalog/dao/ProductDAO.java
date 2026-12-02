@@ -134,15 +134,24 @@ public class ProductDAO {
      * Returns the number of rows updated.
      */
     public int updateSourceFile(String oldBaseName, String newBaseName) {
-        // Replace only the base-name prefix, preserving any " [SheetName]" suffix
-        String sql = "UPDATE products SET source_file = ? || SUBSTR(source_file, LENGTH(?) + 1)"
-                   + " WHERE source_file = ? OR source_file LIKE ?";
+        // Replace only the base name, preserving any " [SheetName]" suffix.
+        // Match both extension-less and legacy .xlsx/.xls base names.
+        String oldName = stripExcelExtension(oldBaseName);
+        String sql = "UPDATE products SET source_file = ? || "
+                   + "CASE WHEN INSTR(source_file, ' [') > 0 "
+                   + "THEN SUBSTR(source_file, INSTR(source_file, ' [')) ELSE '' END "
+                   + "WHERE LOWER(source_file) = LOWER(?) OR LOWER(source_file) LIKE LOWER(?) "
+                   + "OR LOWER(source_file) = LOWER(?) OR LOWER(source_file) LIKE LOWER(?) "
+                   + "OR LOWER(source_file) = LOWER(?) OR LOWER(source_file) LIKE LOWER(?)";
         int updated = 0;
         try (PreparedStatement ps = dbManager.getConnection().prepareStatement(sql)) {
             ps.setString(1, newBaseName);
-            ps.setString(2, oldBaseName);
-            ps.setString(3, oldBaseName);
-            ps.setString(4, oldBaseName + " [%");
+            ps.setString(2, oldName);
+            ps.setString(3, oldName + " [%");
+            ps.setString(4, oldName + ".xlsx");
+            ps.setString(5, oldName + ".xlsx [%");
+            ps.setString(6, oldName + ".xls");
+            ps.setString(7, oldName + ".xls [%");
             updated = ps.executeUpdate();
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Error renaming source_file from '" + oldBaseName + "' to '" + newBaseName + "'", e);
@@ -279,8 +288,19 @@ public class ProductDAO {
         }
     }
 
+    /** Removes a trailing .xlsx/.xls extension from a filename. */
+    private static String stripExcelExtension(String name) {
+        if (name == null) return null;
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+            return name.substring(0, name.lastIndexOf('.'));
+        }
+        return name;
+    }
+
     /**
-     * Returns distinct base filenames (the part before " [SheetName]") from the source_file column.
+     * Returns distinct base filenames (the part before " [SheetName]", without an
+     * Excel extension) from the source_file column.
      */
     public List<String> getDistinctSourceFilenames() {
         List<String> result = new ArrayList<>();
@@ -291,7 +311,8 @@ public class ProductDAO {
             while (rs.next()) {
                 String sf = rs.getString(1);
                 String fname = sf.contains(" [") ? sf.substring(0, sf.indexOf(" [")) : sf;
-                if (!fname.isEmpty()) seen.add(fname);
+                fname = stripExcelExtension(fname);
+                if (fname != null && !fname.isEmpty()) seen.add(fname);
             }
             result.addAll(seen);
         } catch (SQLException e) {
@@ -307,7 +328,7 @@ public class ProductDAO {
         List<Product> products = new ArrayList<>();
         String sql = "SELECT * FROM products WHERE source_file LIKE ? ORDER BY sort_order ASC";
         try (PreparedStatement ps = dbManager.getConnection().prepareStatement(sql)) {
-            ps.setString(1, filename + "%");
+            ps.setString(1, stripExcelExtension(filename) + "%");
             ResultSet rs = ps.executeQuery();
             while (rs.next()) products.add(mapRow(rs));
         } catch (SQLException e) {
@@ -322,7 +343,7 @@ public class ProductDAO {
     public boolean existsBySourceFilename(String filename) {
         String sql = "SELECT COUNT(*) FROM products WHERE source_file LIKE ?";
         try (PreparedStatement ps = dbManager.getConnection().prepareStatement(sql)) {
-            ps.setString(1, filename + "%");
+            ps.setString(1, stripExcelExtension(filename) + "%");
             ResultSet rs = ps.executeQuery();
             if (rs.next()) return rs.getInt(1) > 0;
         } catch (SQLException e) {

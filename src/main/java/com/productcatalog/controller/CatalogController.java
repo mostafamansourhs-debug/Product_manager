@@ -70,6 +70,8 @@ public class CatalogController {
     private ComboBox<String> sortOrderCombo;
     private Button exportButton;
     private Button exportByShopButton;
+    private ToggleButton insertUnderButton;
+    private boolean insertMode = false;
     private CheckBox imagesOnlyCheckBox;
     private Label loadedCountLabel;
     private Label selectedCountLabel;
@@ -161,6 +163,7 @@ public class CatalogController {
             if (newTab == null)
                 return;
             activeSourceFile = (String) newTab.getUserData(); // null for All Products
+            cancelInsertMode();
             hideDetailPanel();
             currentPage = 0;
             if (filteredProducts != null) {
@@ -340,6 +343,13 @@ public class CatalogController {
         moveButton.setMinSize(Button.USE_PREF_SIZE, Button.USE_PREF_SIZE);
         moveButton.setTooltip(new Tooltip("Move selected products to another file tab"));
 
+        insertUnderButton = new ToggleButton("⇩ Insert Under");
+        insertUnderButton.getStyleClass().add("btn-move");
+        insertUnderButton.setOnAction(e -> setInsertMode(insertUnderButton.isSelected()));
+        insertUnderButton.setMinSize(Button.USE_PREF_SIZE, Button.USE_PREF_SIZE);
+        insertUnderButton.setTooltip(new Tooltip(
+                "Move the selected products directly below a row you click"));
+
         Button deleteButton = new Button("\uD83D\uDDD1 Delete");
         deleteButton.getStyleClass().add("btn-danger");
         deleteButton.setOnAction(e -> handleDelete());
@@ -416,9 +426,13 @@ public class CatalogController {
             return selectedCount.get() <= 0 || shopCombo.getValue() == null || shopCombo.getValue().trim().isEmpty();
         }, selectedCount, shopCombo.valueProperty()));
 
+        insertUnderButton.disableProperty().bind(Bindings.createBooleanBinding(
+                () -> selectedCount.get() <= 0 || !"None".equals(sortFieldCombo.getValue()),
+                selectedCount, sortFieldCombo.valueProperty()));
+
         toolbar.getChildren().addAll(importButton, importWithPicButton, imagesOnlyCheckBox,
                 exportButton, exportByShopButton, exportWithNameButton,
-                unselectButton, moveButton, deleteButton, sep,
+                unselectButton, moveButton, insertUnderButton, deleteButton, sep,
                 searchFieldCombo, searchField, clearSearch, sep2, shopLabel, shopCombo, clearShop, sep3, sortLabel,
                 sortFieldCombo, sortOrderCombo, progressBar, progressLabel);
 
@@ -606,6 +620,13 @@ public class CatalogController {
         // Install drag-and-drop row reordering
         installRowDragAndDrop(table);
 
+        table.setOnKeyPressed(e -> {
+            if (insertMode && e.getCode() == javafx.scene.input.KeyCode.ESCAPE) {
+                cancelInsertMode();
+                e.consume();
+            }
+        });
+
         return table;
     }
 
@@ -630,6 +651,15 @@ public class CatalogController {
     private void installRowDragAndDrop(TableView<Product> table) {
         table.setRowFactory(tv -> {
             TableRow<Product> row = new TableRow<>();
+
+            // -- INSERT-UNDER MODE: click a row to use it as the target --
+            row.setOnMouseClicked(event -> {
+                if (!insertMode || row.isEmpty()) return;
+                if (event.getButton() != MouseButton.PRIMARY) return;
+                if (isInteractiveTarget(event.getTarget())) return;
+                event.consume();
+                performInsertAfter(row.getItem());
+            });
 
             // -- DRAG DETECTED --
             row.setOnDragDetected(event -> {
@@ -874,6 +904,7 @@ public class CatalogController {
             }
 
             private void startEditing() {
+                if (insertMode) return;
                 isEditing = true;
                 editField.setText(lastSaved);
                 editField.setStyle(FIELD_FOCUSED);
@@ -1218,6 +1249,9 @@ public class CatalogController {
         long count = allProducts.stream().filter(Product::isSelected).count();
         selectedCount.set((int) count);
         selectedCountLabel.setText(count + " selected");
+        if (insertMode && count == 0) {
+            cancelInsertMode();
+        }
         syncHeaderCheckBox();
     }
 
@@ -1540,6 +1574,7 @@ public class CatalogController {
      * </ol>
      */
     private void handleMove() {
+        cancelInsertMode();
         List<Product> selected = allProducts.stream()
                 .filter(Product::isSelected)
                 .collect(Collectors.toList());
@@ -1688,7 +1723,114 @@ public class CatalogController {
         updateSelectedCount();
     }
 
+    // ======================== INSERT-UNDER REORDER ========================
+
+    /**
+     * Enters or leaves insert-under mode. In this mode the next row click
+     * chooses the target: the selected products are moved directly below it.
+     */
+    private void setInsertMode(boolean active) {
+        if (active) {
+            List<Product> selected = getSelectedInCurrentView();
+            if (selected.isEmpty()) {
+                insertMode = false;
+                if (insertUnderButton != null) insertUnderButton.setSelected(false);
+                statusLabel.setText("Select one or more products in this tab first.");
+                return;
+            }
+            if (!"None".equals(sortFieldCombo.getValue())) {
+                insertMode = false;
+                if (insertUnderButton != null) insertUnderButton.setSelected(false);
+                statusLabel.setText("Set Sort to \"None\" before reordering products.");
+                return;
+            }
+            insertMode = true;
+            if (tableView != null) tableView.setCursor(Cursor.CROSSHAIR);
+            statusLabel.setText("Select the product to insert " + selected.size()
+                    + " selected product(s) directly below, or click Insert Under again to cancel.");
+        } else {
+            boolean wasActive = insertMode;
+            insertMode = false;
+            if (insertUnderButton != null && insertUnderButton.isSelected()) {
+                insertUnderButton.setSelected(false);
+            }
+            if (tableView != null) tableView.setCursor(Cursor.DEFAULT);
+            if (wasActive) statusLabel.setText("Insert mode canceled.");
+        }
+    }
+
+    private void cancelInsertMode() {
+        if (insertMode) setInsertMode(false);
+    }
+
+    /** Returns selected products in their current table order. */
+    private List<Product> getSelectedInCurrentView() {
+        if (filteredProducts == null) return Collections.emptyList();
+        return filteredProducts.stream()
+                .filter(Product::isSelected)
+                .collect(Collectors.toList());
+    }
+
+    /** True when a click landed on a control (checkbox, link, text field, etc.). */
+    private static boolean isInteractiveTarget(Object target) {
+        if (!(target instanceof Node node)) return false;
+        while (node != null) {
+            if (node instanceof ButtonBase || node instanceof TextField) {
+                return true;
+            }
+            node = node.getParent();
+        }
+        return false;
+    }
+
+    /**
+     * Moves the currently selected products directly below {@code target},
+     * preserving their current order, and persists the new sort order.
+     */
+    private void performInsertAfter(Product target) {
+        if (!insertMode || target == null) return;
+
+        List<Product> selected = getSelectedInCurrentView();
+        if (selected.isEmpty()) {
+            setInsertMode(false);
+            statusLabel.setText("No products are selected in this tab.");
+            return;
+        }
+        if (selected.contains(target)) {
+            statusLabel.setText("Choose a target that is not one of the selected products.");
+            return;
+        }
+
+        allProducts.removeAll(selected);
+        int targetIndex = allProducts.indexOf(target);
+        if (targetIndex < 0) {
+            allProducts.addAll(selected);
+            setInsertMode(false);
+            statusLabel.setText("Could not reorder: target product no longer exists.");
+            return;
+        }
+        allProducts.addAll(targetIndex + 1, selected);
+
+        List<Product> snapshot = new ArrayList<>(allProducts);
+        Thread t = new Thread(() -> productDAO.updateSortOrders(snapshot));
+        t.setDaemon(true);
+        t.start();
+
+        String targetName = target.getName();
+        for (Product p : selected) {
+            p.setSelected(false);
+        }
+        if (headerCheckBox != null) headerCheckBox.setSelected(false);
+
+        setInsertMode(false);
+        refreshPage();
+        updateSelectedCount();
+        statusLabel.setText(selected.size() + " product(s) moved directly below \""
+                + targetName + "\".");
+    }
+
     private void handleDelete() {
+        cancelInsertMode();
         List<Product> toDelete = allProducts.stream()
                 .filter(Product::isSelected)
                 .collect(java.util.stream.Collectors.toList());
@@ -1783,6 +1925,7 @@ public class CatalogController {
     }
 
     private void handleExport() {
+        cancelInsertMode();
         List<Product> selected = allProducts.stream()
                 .filter(Product::isSelected)
                 .collect(Collectors.toList());
@@ -1875,6 +2018,7 @@ public class CatalogController {
     }
 
     private void handleExportByShop() {
+        cancelInsertMode();
         List<Product> selected = allProducts.stream()
                 .filter(Product::isSelected)
                 .collect(Collectors.toList());
@@ -1972,6 +2116,7 @@ public class CatalogController {
      * then its products are deleted and the (now-empty) tab is closed.
      */
     private void handleExportWithName() {
+        cancelInsertMode();
         // Collect all open file tabs (exclude "All Products")
         List<Map.Entry<String, Tab>> fileTabs = new ArrayList<>(openFileTabs.entrySet());
         if (fileTabs.isEmpty()) {
@@ -2201,6 +2346,10 @@ public class CatalogController {
     private void applySort() {
         if (sortedProducts == null)
             return;
+
+        if (insertMode && !"None".equals(sortFieldCombo.getValue())) {
+            cancelInsertMode();
+        }
 
         String sortField = sortFieldCombo.getValue();
         String sortOrder = sortOrderCombo.getValue();

@@ -283,7 +283,7 @@ public class CatalogController {
             }
         });
 
-        tab.setOnClosed(e -> openFileTabs.remove(tab.getUserData()));
+        tab.setOnClosed(e -> handleFileTabClosed(tab));
         openFileTabs.put(filename, tab);
         tabPane.getTabs().add(tab);
         tabPane.getSelectionModel().select(tab);
@@ -2257,6 +2257,58 @@ public class CatalogController {
         if (current != null && codes.contains(current)) {
             shopCombo.setValue(current);
         }
+    }
+
+    /**
+     * Handles a file tab being closed by the user via the "X" icon.
+     * Permanently deletes all products belonging to that tab from the
+     * database and memory, along with their managed image files, so they no
+     * longer appear in the "All Products" tab.
+     */
+    private void handleFileTabClosed(Tab tab) {
+        if (tab == null) return;
+        String tabKey = (String) tab.getUserData();
+        if (tabKey == null) return; // "All Products" tab — never delete anything
+
+        openFileTabs.remove(tabKey);
+
+        List<Product> toDelete = allProducts.stream()
+                .filter(p -> belongsToTab(p, tabKey))
+                .collect(Collectors.toList());
+
+        if (!toDelete.isEmpty()) {
+            List<String> codes = toDelete.stream()
+                    .map(Product::getCode)
+                    .collect(Collectors.toList());
+
+            productDAO.deleteByCodes(codes);
+            for (String code : codes) {
+                imageService.removeImage(code);
+            }
+            allProducts.removeAll(toDelete);
+
+            if (currentDetailProduct != null && codes.stream()
+                    .anyMatch(c -> c.equalsIgnoreCase(currentDetailProduct.getCode()))) {
+                hideDetailPanel();
+            }
+
+            if (headerCheckBox != null)
+                headerCheckBox.setSelected(false);
+        }
+
+        // The closed tab may have been the active one; resync from the
+        // newly selected tab and refresh the view.
+        Tab selected = tabPane.getSelectionModel().getSelectedItem();
+        activeSourceFile = selected != null ? (String) selected.getUserData() : null;
+
+        setupFilter();
+        refreshShopCodes();
+        refreshPage();
+        updateLoadedCount();
+        updateSelectedCount();
+
+        statusLabel.setText(toDelete.size() + " product(s) deleted from closed tab \""
+                + tabKey + "\".");
     }
 
     /**
